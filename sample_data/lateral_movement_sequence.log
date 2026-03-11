@@ -1,0 +1,6 @@
+timestamp=2026-03-10T13:05:00 source=auth hostname=srv-fin-01 user=svc-backup ip_address=10.10.5.20 event_type=login_success severity=medium message="Service account login from backup node"
+timestamp=2026-03-10T13:11:00 source=app hostname=srv-fin-01 user=svc-backup ip_address=10.10.5.20 event_type=process_start severity=medium message="powershell.exe encoded command launched"
+timestamp=2026-03-10T13:18:00 source=auth hostname=srv-fin-02 user=svc-backup ip_address=10.10.5.20 event_type=login_success severity=high message="Service account authenticated to second finance host"
+timestamp=2026-03-10T13:24:00 source=app hostname=srv-fin-02 user=svc-backup ip_address=10.10.5.20 event_type=file_access severity=high message="Sensitive payroll share enumerated"
+timestamp=2026-03-10T13:33:00 source=web hostname=srv-fin-02 user=svc-backup ip_address=10.10.5.20 event_type=access_denied severity=high message="Access denied on restricted admin panel"
+timestamp=2026-03-10T13:39:00 source=app hostname=srv-fin-03 user=svc-backup ip_address=10.10.5.20 event_type=process_start severity=high message="Remote administration utility launched"

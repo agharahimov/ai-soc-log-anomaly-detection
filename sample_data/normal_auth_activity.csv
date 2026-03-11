@@ -1,0 +1,9 @@
+timestamp,source,hostname,user,ip_address,event_type,severity,message
+2026-03-10T08:01:00,auth,lab-ws-01,alice,10.0.0.12,login_success,medium,User alice logged in successfully
+2026-03-10T08:07:00,auth,lab-ws-02,bob,10.0.0.18,login_success,medium,User bob logged in successfully
+2026-03-10T08:22:00,auth,lab-ws-01,alice,10.0.0.12,logout,low,User alice logged out
+2026-03-10T09:04:00,auth,lab-ws-03,carol,10.0.0.25,login_success,medium,User carol logged in successfully
+2026-03-10T09:18:00,auth,lab-ws-02,bob,10.0.0.18,login_success,medium,Session refresh accepted
+2026-03-10T10:11:00,auth,lab-ws-04,dave,10.0.0.31,login_success,medium,User dave logged in successfully
+2026-03-10T10:46:00,auth,lab-ws-03,carol,10.0.0.25,password_change,low,Password update completed
+2026-03-10T11:09:00,auth,lab-ws-05,erin,10.0.0.44,login_success,medium,User erin logged in successfully

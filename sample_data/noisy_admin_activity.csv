@@ -1,0 +1,11 @@
+timestamp,source,hostname,user,ip_address,event_type,severity,message
+2026-03-10T14:00:00,auth,srv-admin-01,admin1,10.0.1.10,login_success,medium,Admin login for patching window
+2026-03-10T14:02:00,web,srv-admin-01,admin1,10.0.1.10,access,low,Requested /health endpoint
+2026-03-10T14:03:00,web,srv-admin-01,admin1,10.0.1.10,access,low,Requested /metrics endpoint
+2026-03-10T14:04:00,web,srv-admin-01,admin1,10.0.1.10,access,low,Requested /config endpoint
+2026-03-10T14:05:00,app,srv-admin-01,admin1,10.0.1.10,process_start,medium,Configuration management run started
+2026-03-10T14:06:00,app,srv-admin-01,admin1,10.0.1.10,process_start,medium,Patch deployment subprocess launched
+2026-03-10T14:07:00,app,srv-admin-01,admin1,10.0.1.10,warning,medium,Temporary service restart warning during maintenance
+2026-03-10T14:08:00,web,srv-admin-01,admin1,10.0.1.10,access_denied,medium,Expected denied request on hardened endpoint during checks
+2026-03-10T14:09:00,web,srv-admin-01,admin1,10.0.1.10,access_denied,medium,Expected denied request on hardened endpoint during checks
+2026-03-10T14:10:00,web,srv-admin-01,admin1,10.0.1.10,access_denied,medium,Expected denied request on hardened endpoint during checks

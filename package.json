@@ -1,0 +1,9 @@
+{
+  "name": "soc-log-mvp",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev-all": "docker compose up --build",
+    "docker-config": "docker compose config"
+  }
+}

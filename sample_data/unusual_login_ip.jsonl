@@ -1,0 +1,4 @@
+{"timestamp":"2026-03-10T11:00:00","source":"auth","hostname":"vpn-gateway","user":"alice","ip_address":"10.0.0.12","event_type":"login_success","severity":"medium","message":"VPN login accepted from office IP"}
+{"timestamp":"2026-03-10T11:22:00","source":"auth","hostname":"vpn-gateway","user":"alice","ip_address":"203.0.113.77","event_type":"login_success","severity":"high","message":"VPN login accepted from new external IP"}
+{"timestamp":"2026-03-10T11:26:00","source":"web","hostname":"portal-01","user":"alice","ip_address":"203.0.113.77","event_type":"access","severity":"medium","message":"Access to grading portal from unusual IP"}
+{"timestamp":"2026-03-10T11:28:00","source":"web","hostname":"portal-01","user":"alice","ip_address":"203.0.113.77","event_type":"access_denied","severity":"high","message":"Access denied while requesting privileged endpoint"}
