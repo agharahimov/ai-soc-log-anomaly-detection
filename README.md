@@ -1,260 +1,101 @@
-# SOC Log Analysis and Anomaly Detection MVP
+# SOC Log Analysis & Anomaly Detection
 
-An educational SOC-style web application for university security coursework. Logs go in, alerts come out, and analysts can review suspicious events, compare AI alerts against baseline rules, inspect integrity issues, and reconstruct incident timelines.
+A local security analytics application built for university cybersecurity coursework. It brings log ingestion, explainable detection rules, unsupervised machine learning, and analyst triage into one dashboard.
 
-## Proposed folder structure
+![Dashboard showing alert trends, severity and ingestion integrity for 49 synthetic events](screenshots/01-dashboard.png)
 
-```text
-.
-├── backend/
-│   ├── app/
-│   │   ├── api/routes/
-│   │   ├── db/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   └── utils/
-│   ├── Dockerfile
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── api/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   └── types/
-│   ├── Dockerfile
-│   ├── package.json
-│   └── vite.config.ts
-├── sample_data/
-├── docker-compose.yml
-└── README.md
+| Log exploration | Alert comparison |
+| --- | --- |
+| [![Normalized logs](screenshots/02-normalized-logs.png)](screenshots/02-normalized-logs.png) | [![Rule and ML alerts](screenshots/03-alert-comparison.png)](screenshots/03-alert-comparison.png) |
+| **Timeline investigation** | **Detection gaps** |
+| [![Correlated event timeline](screenshots/04-incident-timeline.png)](screenshots/04-incident-timeline.png) | [![Rule matches outside the latest ML decisions](screenshots/05-detection-gaps.png)](screenshots/05-detection-gaps.png) |
+
+## Quick start
+
+Install Docker with the Compose plugin, then run:
+
+```bash
+git clone https://github.com/agharahimov/ai-soc-log-anomaly-detection.git
+cd ai-soc-log-anomaly-detection
+docker compose up --build
 ```
 
-## Architecture diagram
+Open [the dashboard](http://127.0.0.1:5173) or [the API documentation](http://127.0.0.1:8000/docs). Both ports bind to loopback. Set `SOC_WEB_PORT` and `SOC_API_PORT` to override the host ports. Compose stores SQLite data in a named volume that persists across restarts. Earlier bind-mounted databases remain in `backend/soc_mvp.db`, where the local backend can still open them.
 
-![Architecture Diagram](/Users/agasi/Documents/New%20project/docs/architecture.png)
+## Demo workflow
+
+1. Open **Sample Data** and load all six bundled files. Alternatively, upload a UTF-8 CSV, JSONL, NDJSON or structured text file in **Logs**. Text records use `key=value` fields and quoted values for messages with spaces.
+2. In **Logs**, inspect the normalized records, expand individual raw records, and review the SHA-256 checksums. Timestamps use ISO 8601. Naive timestamps are treated as UTC, and offsets are converted to UTC.
+3. In **Alerts**, choose rules, ML, or both. Select Isolation Forest or Local Outlier Factor and run detection. Filter by type, severity, status, host, user, or event.
+4. Open an alert, save a status and analyst note, then investigate the chronological timeline. Events correlate on any available shared user, host, or IP within the selected time window.
+5. Open **Model Summary** to inspect run settings and flagged counts. **Detection Gaps** compares stored rule matches with the latest run's saved decisions and reports rule-matched events outside that run separately.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    A["React Frontend\nDashboard / Alerts / Timeline"] --> B["FastAPI Backend\nREST API"]
-    B --> C["Parser + Normalizer\nCSV / JSONL / Text"]
-    C --> D["SQLite Database\nfiles, events, alerts, notes, runs"]
-    D --> E["Rule Engine\nfailed logins, unusual hour,\nimpossible travel, access denied"]
-    D --> F["AI Detection\nIsolation Forest / LOF\nwith feature engineering"]
-    E --> G["Alerts + Analyst Workflow"]
-    F --> G
-    G --> H["Timeline Reconstruction\nuser / host / IP correlation"]
-    I["Sample Data Generator\nbenign noise / brute force /\nlow-and-slow / lateral movement"] --> B
+    Files["Uploads and bundled samples"] --> Parse["FastAPI parser and normalizer"]
+    Parse --> DB[("SQLite")]
+    DB --> Rules["Deterministic rules"]
+    DB --> Features["Event and history features"]
+    Features --> ML["Isolation Forest or LOF"]
+    Rules --> DB
+    ML -->|"Alerts and model decisions"| DB
+    DB <-->|"Triage, timelines and comparisons"| API["FastAPI REST API"]
+    API <-->|"Same-origin /api proxy"| UI["React dashboard"]
 ```
 
-## 1-minute presentation explanation
+The backend uses Python, FastAPI, SQLAlchemy, SQLite, NumPy and scikit-learn. The frontend uses React, TypeScript, Vite and Recharts. Docker Compose runs Uvicorn and serves the production frontend through nginx.
 
-This system takes uploaded log files, parses them into one normalized schema, and stores both the normalized fields and the raw original record for forensic integrity. From those events, the backend extracts simple security features such as failed login bursts, unusual login hours, repeated IP use, and new user-host combinations. It then runs two detection paths in parallel: explainable rule-based detections and lightweight AI anomaly detection using scikit-learn. Both produce alerts that an analyst can triage, annotate, close, or mark as false positives. When an alert looks important, the timeline view reconstructs nearby user, host, and IP activity so the class can walk through what happened, what the AI caught, and what it missed.
+### How detection works
 
-## What the MVP demonstrates
+- Rules evaluate timed, parsed events with usable identities. They check burst and spread-out failures, overnight logins, IP changes, repeated denials, new user-host pairings and ordered authentication/privilege sequences. A login IP change is an observation about the logs and uses no geolocation.
+- ML uses categorical event and source features, severity, message length, recent failure and denial counts, observed user-host and user-IP pairings, and integrity indicators. The default minimum batch is 10 events. Isolation Forest uses seed 42 and 150 trees. LOF uses max-absolute feature scaling and a neighborhood sized to the batch.
+- Both models use a default contamination setting of 0.12. An event must satisfy the model's outlier decision and the default relative-score threshold of 0.55. The 0–1 score is min–max scaled within the run. It is an outlier ranking aid with no probability interpretation. ML alert severity follows score bands, and each alert lists observed feature values for context.
+- Files are deduplicated by filename, parser and checksum. Stored alerts retain their notes and status across reruns. Rule alerts are stored once per event and rule, and ML alerts once per event. The latest identical ML run is reused. Changing model settings records a new comparison while preserving earlier alerts.
 
-- Log ingestion from CSV, JSONL, and simple structured text
-- Normalization into a single event schema with raw log preservation
-- File checksum tracking and ingestion metadata for integrity checks
-- Feature engineering for anomaly detection with `IsolationForest` or `LocalOutlierFactor`
-- Human-readable anomaly reasons instead of overclaiming AI certainty
-- Rule-based detections to compare what AI catches versus what it misses
-- SOC workflow: alert status, notes, false positives, and timeline reconstruction
-- Demo datasets for brute force noise, benign bursts, unusual IPs, lateral movement, and low-and-slow behavior
+## Synthetic sample evaluation
 
-## Backend overview
+The [six sample files](sample_data/) form one 49-event batch with routine logins, credential-guessing activity, an IP change, multi-host activity, a maintenance window, and timestamp integrity issues. The table counts **distinct events**. Both models were fit and scored on this combined batch using the default settings.
 
-- `FastAPI` for APIs
-- `SQLAlchemy` + `SQLite` for persistence
-- `scikit-learn` for local anomaly detection
-- Main API groups:
-  - `POST /api/logs/upload`
-  - `GET /api/logs`
-  - `GET /api/logs/files`
-  - `POST /api/detection/run`
-  - `GET /api/detection/summary`
-  - `GET /api/alerts`
-  - `GET /api/alerts/{id}`
-  - `PATCH /api/alerts/{id}`
-  - `GET /api/alerts/{id}/timeline`
-  - `GET /api/dashboard`
-  - `GET /api/demo/datasets`
-  - `POST /api/demo/load/{dataset_name}`
+| Dataset | Events | Rule matched | Isolation Forest | LOF | Rule ∩ IF | Rule ∩ LOF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `brute_force_attack.jsonl` | 8 | 8 | 3 | 1 | 3 | 1 |
+| `lateral_movement_sequence.log` | 6 | 2 | 0 | 0 | 0 | 0 |
+| `low_and_slow_evasion.log` | 13 | 3 | 2 | 0 | 0 | 0 |
+| `noisy_admin_activity.csv` | 10 | 1 | 1 | 0 | 1 | 0 |
+| `normal_auth_activity.csv` | 8 | 0 | 0 | 2 | 0 | 0 |
+| `unusual_login_ip.jsonl` | 4 | 3 | 0 | 2 | 0 | 2 |
+| **Combined** | **49** | **17** | **6** | **5** | **4** | **3** |
 
-## Frontend pages
+The rule engine produced 19 alerts across 17 events. The models flagged one common event. For example, LOF flagged two events in the routine-authentication sample while Isolation Forest and the rules both flagged an event during planned maintenance. The scenario filenames supply educational context and the records lack systematic ground-truth labels. These in-sample coverage counts cannot establish precision, recall, F1, or performance on another batch.
 
-- Dashboard
-- Logs
-- Alerts
-- Alert Details
-- Timeline Investigation
-- Model Summary
-- Sample Data / Demo Loader
+Reproduce the table from the backend directory with `python evaluate_samples.py`. The script uses an in-memory database.
 
-## Sample datasets
+## Development and verification
 
-Files in [`/Users/agasi/Documents/New project/sample_data`](/Users/agasi/Documents/New%20project/sample_data):
-
-- `normal_auth_activity.csv`
-- `brute_force_attack.jsonl`
-- `unusual_login_ip.jsonl`
-- `lateral_movement_sequence.log`
-- `noisy_admin_activity.csv`
-- `low_and_slow_evasion.log`
-
-These are intentionally mixed so students can demonstrate:
-
-- obvious attacks
-- benign bursts that look noisy
-- simplified lateral movement
-- stealthier behavior that can evade anomaly thresholds
-- parsing and timestamp integrity problems
-
-## Docker setup
-
-Default setup for macOS and Windows:
-
-1. Install Docker Desktop.
-2. From the project root, run:
+Use Python 3.12 and Node.js 22. From the repository root:
 
 ```bash
-docker compose up --build
-```
-
-Or with npm from the project root:
-
-```bash
-npm run dev-all
-```
-
-3. Open:
-   - Frontend: [http://localhost:5173](http://localhost:5173)
-   - Backend API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-## Optional non-Docker local setup
-
-### Backend on macOS or Windows
-
-Requirements:
-
-- Python 3.12 recommended for easiest local dependency installation
-
-Commands:
-
-```bash
-cd backend
-python -m venv .venv
-```
-
-macOS/Linux:
-
-```bash
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m pip install -r backend/requirements-test.txt
+(cd backend && python -m pytest -q && python check_consistency.py)
+(cd frontend && npm ci && npm run build)
+(cd frontend && npx playwright install chromium && npm run test:browser)
 ```
 
-Windows PowerShell:
+The browser smoke test starts a temporary FastAPI database and serves the production build through Vite preview. It exercises all sample loads, duplicate handling, rule and ML alerts, filters, triage, timelines, summaries, gap analysis and file upload. The consistency script checks frontend paths against FastAPI's registered routes and verifies the bundled sample counts. The [CI workflow](.github/workflows/ci.yml) runs these checks on Linux.
 
-```powershell
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### Frontend on macOS or Windows
-
-Requirements:
-
-- Node.js 20+
-
-Commands:
+For live development, activate the virtual environment and run the first command in one terminal and the second in another:
 
 ```bash
-cd frontend
-npm install
-npm run dev
+(cd backend && python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000)
+(cd frontend && npm run dev)
 ```
 
-The frontend expects the backend at `http://localhost:8000/api`.
+## Limitations
 
-## Demo flow for class presentation
+This unauthenticated application is intended for local educational demonstrations with synthetic data. It accepts a limited set of log formats, caps uploads at 2 MiB and 5,000 records, caps the detection batch at 5,000 stored events, and displays the latest 500 records in the log view. Recoverable malformed records are retained for integrity review. Files can be checked against their ingestion checksum, but the application provides no signed chain of custody.
 
-1. Start the stack.
-2. Go to Sample Data and load one or more bundled datasets.
-3. Open Alerts and click `Run Detection`.
-4. Compare AI alerts and rule alerts.
-5. Open an alert detail page and add analyst notes or mark a false positive.
-6. Use Timeline Investigation to reconstruct nearby activity.
-7. Return to Dashboard to discuss integrity issues and model limitations.
-
-## Educational framing
-
-- Integrity matters: checksums, missing timestamps, out-of-order records, and parsing failures are surfaced.
-- AI has limits: anomaly scoring is assistive and can miss stealthy behavior or overreact to benign bursts.
-- Evasion matters: the low-and-slow sample is designed to show reduced visibility.
-- Rules still matter: deterministic detections provide a baseline for comparison.
-- Forensics matters: raw logs are preserved and correlated in timelines.
-
-## Demonstrating AI Detection Limits
-
-- The new `AI Missed Attacks` panel highlights suspicious events that match security patterns but were not promoted to AI alerts.
-- This demonstrates that anomaly detection models can miss stealthy or low-and-slow attacks, especially when the behavior stays below the alert threshold.
-- Rule-style logic can still identify these patterns, which is why SOC analysts should combine AI assistance with deterministic checks and human review.
-- The bundled low-and-slow sample data includes a slow brute-force sequence followed by a successful login and privilege change so this gap is visible during demos.
-
-## TODO extension points
-
-- Add analyst labeling and validation metrics
-- Add additional parsers for Windows Event Logs or firewall logs
-- Add richer correlation rules and host/user baselining
-- Add exportable case reports
-- Add red-team scenario generators for student exercises
-
-## Screenshots
-
-Placeholder section for class report screenshots:
-
-- Dashboard screenshot
-- Alerts screenshot
-- Alert detail screenshot
-- Timeline screenshot
-
-## Exact commands
-
-Docker:
-
-```bash
-docker compose up --build
-```
-
-Alternative one-command launcher:
-
-```bash
-npm run dev-all
-```
-
-Consistency check:
-
-```bash
-cd backend
-.venv/bin/python check_consistency.py
-```
-
-Local backend:
-
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Local frontend:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
+Rule matches require analyst validation. Timelines model temporal and entity association. An untimed alert shows only its source event. LOF can be sensitive to duplicated feature vectors and neighborhood size. The model learns from the whole local batch, including any anomalous activity present in it. The original course project explores how rules and statistical anomaly detection complement each other during triage.
