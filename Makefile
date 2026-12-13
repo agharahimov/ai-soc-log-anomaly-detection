@@ -1,11 +1,13 @@
+.PHONY: dev backend-dev frontend-dev check
+
 dev:
 	docker compose up --build
 
 backend-dev:
-	cd backend && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+	cd backend && python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 frontend-dev:
-	cd frontend && npm run dev
+	npm --prefix frontend run dev
 
 check:
-	cd backend && .venv/bin/python check_consistency.py
+	cd backend && python check_consistency.py

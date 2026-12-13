@@ -3,30 +3,45 @@ import { api } from "../api/client";
 import type { DatasetInfo } from "../types";
 
 export function SampleDataPage() {
-  const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
+  const [datasets, setDatasets] = useState<DatasetInfo[] | null>(null);
   const [message, setMessage] = useState("");
 
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
-    api.datasets<{ datasets: DatasetInfo[] }>().then((data) => setDatasets(data.datasets)).catch(console.error);
+    api.datasets<{ datasets: DatasetInfo[] }>().then((data) => setDatasets(data.datasets)).catch((err) => setError(err.message));
   }, []);
 
   const loadDataset = async (name: string) => {
-    const result = (await api.loadDataset(name)) as { filename: string; parsed_events: number };
-    setMessage(`Loaded ${result.filename}. Parsed events: ${result.parsed_events}.`);
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api.loadDataset(name);
+      setMessage(`${result.duplicate ? "Already loaded" : "Loaded"} ${result.filename} · ${result.parsed_events} events`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="page-grid">
       <section className="card">
-        <h2>Demo Loader</h2>
+        <h2>Sample Data</h2>
         <p>
           Use the bundled datasets to demonstrate brute force noise, benign bursts, low-and-slow evasion,
           suspicious login pivots, and simplified lateral movement.
         </p>
-        {message ? <p className="muted">{message}</p> : null}
+        {message ? <p role="status">{message}</p> : null}
       </section>
 
-      <section className="card table-card">
+      {error && <p role="alert">{error}</p>}
+      {!datasets && !error && <p role="status">Loading datasets…</p>}
+      {datasets?.length === 0 && <p>No bundled datasets were found.</p>}
+      {datasets && datasets.length > 0 && <section className="card table-card">
         <table>
           <thead>
             <tr>
@@ -41,13 +56,13 @@ export function SampleDataPage() {
                 <td>{dataset.name}</td>
                 <td>{dataset.format}</td>
                 <td>
-                  <button onClick={() => loadDataset(dataset.name)}>Load</button>
+                  <button disabled={busy} onClick={() => loadDataset(dataset.name)}>Load</button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      </section>
+      </section>}
     </div>
   );
 }

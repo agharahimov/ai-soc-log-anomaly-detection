@@ -1,4 +1,5 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 
 type TimelineResponse = {
@@ -12,7 +13,7 @@ type TimelineResponse = {
   };
   events: Array<{
     id: number;
-    timestamp: string;
+    timestamp: string | null;
     event_type: string;
     severity: string;
     message: string;
@@ -24,15 +25,34 @@ type TimelineResponse = {
 };
 
 export function TimelinePage() {
-  const [alertId, setAlertId] = useState("");
-  const [windowMinutes, setWindowMinutes] = useState(120);
+  const [params, setParams] = useSearchParams();
+  const requestedAlert = params.get("alert");
+  const requestedWindow = Number(params.get("window") ?? "120");
+  const [alertId, setAlertId] = useState(requestedAlert ?? "");
+  const [windowMinutes, setWindowMinutes] = useState(requestedWindow);
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const fetchTimeline = async (event: FormEvent) => {
+  useEffect(() => {
+    if (!requestedAlert) return;
+    let active = true;
+    setError("");
+    setLoading(true);
+    setTimeline(null);
+    api.timeline<TimelineResponse>(requestedAlert, requestedWindow).then((value) => {
+      if (active) setTimeline(value);
+    }).catch((err) => {
+      if (active) setError(err.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [requestedAlert, requestedWindow]);
+
+  const fetchTimeline = (event: FormEvent) => {
     event.preventDefault();
-    if (!alertId) return;
-    const result = await api.timeline<TimelineResponse>(alertId, windowMinutes);
-    setTimeline(result);
+    setParams({ alert: alertId, window: String(windowMinutes) });
   };
 
   return (
@@ -40,8 +60,8 @@ export function TimelinePage() {
       <section className="card">
         <h2>Timeline Investigation</h2>
         <form className="form-grid" onSubmit={fetchTimeline}>
-          <input placeholder="Alert ID" value={alertId} onChange={(event) => setAlertId(event.target.value)} />
-          <select value={windowMinutes} onChange={(event) => setWindowMinutes(Number(event.target.value))}>
+          <input aria-label="Alert ID" type="number" min="1" required value={alertId} onChange={(event) => setAlertId(event.target.value)} />
+          <select aria-label="Time window" value={windowMinutes} onChange={(event) => setWindowMinutes(Number(event.target.value))}>
             <option value={30}>+/- 30 minutes</option>
             <option value={120}>+/- 2 hours</option>
             <option value={1440}>+/- 24 hours</option>
@@ -50,6 +70,8 @@ export function TimelinePage() {
         </form>
       </section>
 
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">Loading timeline…</p>}
       {timeline ? (
         <section className="card">
           <h3>Related Activity</h3>
@@ -60,7 +82,8 @@ export function TimelinePage() {
           <div className="timeline-list">
             {timeline.events.map((item) => (
               <article key={item.id} className="timeline-item">
-                <strong>{item.timestamp}</strong>
+                <strong>{item.timestamp ? item.timestamp.replace("T", " ") + " UTC" : "Missing timestamp"}</strong>
+                {item.id === timeline.center_event_id && <small>Alert event</small>}
                 <span>
                   {item.event_type} ({item.severity})
                 </span>

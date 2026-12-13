@@ -1,37 +1,27 @@
-# Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Virtual environments
+*.py[cod]
 .venv/
 venv/
-backend/.venv/
-
-# Database
-*.db
-backend/soc_mvp.db
-
-# Node
+.pytest_cache/
+.coverage
 node_modules/
-frontend/node_modules/
-
-# Frontend build
 dist/
-frontend/dist/
-
-# macOS
-.DS_Store
-
-# Environment variables
+*.tsbuildinfo
+playwright-report/
+test-results/
+*.db
+*.db-*
+*.sqlite*
+*.log
+!sample_data/*.log
 .env
-.env.local
-
-# Logs
-*.log__pycache__/
+.env.*
+!.env.example
+*.pem
+*.key
 .DS_Store
-backend/.venv/
-backend/soc_mvp.db
-frontend/node_modules/
-frontend/dist/
+.idea/
+.vscode/
+.agents/
+.codex/
+.github/modernize/.runtime/

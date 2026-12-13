@@ -8,12 +8,11 @@ export type DashboardMetrics = {
   integrity: {
     changed_files: number;
     missing_timestamps: number;
+    invalid_timestamps: number;
     out_of_order: number;
     parse_failures: number;
   };
   model_limits: {
-    message: string;
-    low_confidence_alerts: number;
     false_positives_marked: number;
     rule_only_suspicious: number;
   };
@@ -49,7 +48,6 @@ export type Alert = {
   reason: string;
   explanation: string | null;
   anomaly_score: number | null;
-  confidence: number | null;
   rule_name: string | null;
   related_user: string | null;
   related_host: string | null;
@@ -70,7 +68,7 @@ export type Alert = {
   analyst_notes?: Array<{ id: number; note: string; created_at: string }>;
   neighboring_events?: Array<{
     id: number;
-    timestamp: string;
+    timestamp: string | null;
     event_type: string;
     severity: string;
     message: string;
@@ -89,6 +87,7 @@ export type DetectionSummary = {
     threshold: number;
     contamination: number;
     trained_at: string;
+    legacy: boolean;
     feature_summary: { feature_count: number; features: string[] };
     metrics: Record<string, number>;
     notes: string;
@@ -106,13 +105,33 @@ export type DatasetInfo = {
 };
 
 export type MissedAttack = {
+  event_id: number;
   timestamp: string | null;
   user: string | null;
   host: string | null;
   ip: string | null;
   event_type: string;
-  ai_score: number | null;
-  reason: string;
-  rule_trigger: string;
-  risk_level: "low" | "moderate" | "high";
+  ai_score: number;
+  rules: Array<{ name: string; reason: string; status: string }>;
+};
+
+export type IngestionResult = {
+  filename: string;
+  checksum: string;
+  parsed_events: number;
+  duplicate: boolean;
+};
+
+export type DetectionResult = {
+  message: string;
+  ai_alerts_created: number;
+  rule_alerts_created: number;
+};
+
+export type LogFile = {
+  id: number;
+  filename: string;
+  checksum: string;
+  changed_from_previous: boolean;
+  ingestion_metadata: { parsed_rows: number; malformed_rows: number };
 };

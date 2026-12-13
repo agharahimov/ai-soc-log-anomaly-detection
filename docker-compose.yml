@@ -1,25 +1,28 @@
 services:
   backend:
     build:
-      context: ./backend
-    container_name: soc-log-mvp-backend
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      SOC_DATABASE_URL: sqlite:////data/soc_mvp.db
+      SOC_SAMPLE_DIR: /app/sample_data
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${SOC_API_PORT:-8000}:8000"
     volumes:
-      - ./backend:/app
-      - ./sample_data:/app/sample_data
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      - soc-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   frontend:
-    build:
-      context: ./frontend
-    container_name: soc-log-mvp-frontend
+    build: ./frontend
     ports:
-      - "5173:5173"
-    environment:
-      - VITE_API_BASE=http://localhost:8000/api
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - "127.0.0.1:${SOC_WEB_PORT:-5173}:8080"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+
+volumes:
+  soc-data:
