@@ -17,12 +17,13 @@ def trigger_detection(payload: DetectionRunRequest, db: Session = Depends(get_db
         contamination=payload.contamination,
         threshold=payload.threshold,
         min_events=payload.min_events,
+        mode=payload.mode,
     )
 
 
 @router.get("/summary")
 def detection_summary(db: Session = Depends(get_db)):
-    runs = db.query(ModelRun).order_by(ModelRun.trained_at.desc()).all()
+    runs = db.query(ModelRun).order_by(ModelRun.id.desc()).limit(50).all()
     ai_alerts = db.query(Alert).filter(Alert.alert_type == "ai").count()
     rule_alerts = db.query(Alert).filter(Alert.alert_type == "rule").count()
     return {
@@ -35,8 +36,10 @@ def detection_summary(db: Session = Depends(get_db)):
                 "contamination": run.contamination,
                 "trained_at": run.trained_at,
                 "feature_summary": run.feature_summary,
-                "metrics": run.metrics,
+                "metrics": {key: value for key, value in (run.metrics or {}).items()
+                            if key not in {"event_scores", "snapshot", "model_version"}},
                 "notes": run.notes,
+                "legacy": not bool((run.metrics or {}).get("model_version")),
             }
             for run in runs
         ],

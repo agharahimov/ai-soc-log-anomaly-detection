@@ -1,188 +1,208 @@
 import csv
-import io
 import json
 import re
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from app.utils.time_utils import parse_timestamp
 
-KV_PATTERN = re.compile(r'(\w+)=(".*?"|\'.*?\'|\S+)')
+KV_PATTERN = re.compile(r"""(\w+)=(?:"([^"]*)"|'([^']*)'|([^\s"']*))(?=\s|$)""")
+FORMATS = {".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".log": "text", ".txt": "text"}
+MAX_EVENTS_PER_FILE = 5_000
+SEVERITIES = {"low", "medium", "high", "critical"}
+
+
+class IngestionError(ValueError):
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def detect_format(filename: str) -> str:
-    lower = filename.lower()
-    if lower.endswith(".csv"):
-        return "csv"
-    if lower.endswith(".jsonl") or lower.endswith(".ndjson"):
-        return "jsonl"
-    return "text"
+    file_format = FORMATS.get(Path(filename).suffix.lower())
+    if not file_format:
+        raise IngestionError("Supported extensions: .csv, .jsonl, .ndjson, .log, .txt", 415)
+    return file_format
 
 
 def parse_file_content(content: bytes, filename: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
-    decoded = content.decode("utf-8", errors="replace")
     file_format = detect_format(filename)
-    malformed = 0
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise IngestionError("Files must use UTF-8 encoding") from exc
+    if not decoded.strip() or "\x00" in decoded:
+        raise IngestionError("Expected a non-empty UTF-8 log file without NUL characters")
 
-    if file_format == "csv":
-        reader = csv.DictReader(io.StringIO(decoded))
-        rows = [dict(row) for row in reader]
-    elif file_format == "jsonl":
-        rows = []
-        for line in decoded.splitlines():
-            if not line.strip():
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                malformed += 1
-                rows.append({"raw_log": line, "_parse_error": "Malformed JSONL line"})
-    else:
-        rows = []
-        for line in decoded.splitlines():
-            if not line.strip():
-                continue
-            row = parse_text_line(line)
-            if row.get("_parse_error"):
-                malformed += 1
-            rows.append(row)
-
-    metadata = {
-        "total_lines": len([line for line in decoded.splitlines() if line.strip()]),
+    lines = decoded.splitlines(keepends=True)
+    records = parse_csv(lines) if file_format == "csv" else parse_lines(lines, file_format)
+    rows = []
+    for row in records:
+        if len(rows) == MAX_EVENTS_PER_FILE:
+            raise IngestionError(f"Upload at most {MAX_EVENTS_PER_FILE:,} events per file", 413)
+        rows.append(row)
+    if not rows:
+        raise IngestionError("No log records found")
+    return file_format, rows, {
+        "total_lines": sum(bool(line.strip()) for line in lines),
         "parsed_rows": len(rows),
-        "malformed_rows": malformed,
+        "malformed_rows": sum(bool(row.get("_parse_error")) for row in rows),
     }
-    return file_format, rows, metadata
+
+
+def parse_csv(lines: list[str]):
+    reader = csv.reader(lines, strict=True)
+    try:
+        headers = [header.strip() for header in next(reader)]
+        if not headers or not all(headers) or len(set(headers)) != len(headers):
+            raise IngestionError("CSV requires unique, non-empty column names")
+        while True:
+            start = reader.line_num
+            values = next(reader, None)
+            if values is None:
+                break
+            if not values:
+                continue
+            raw = "".join(lines[start:reader.line_num]).rstrip("\r\n")
+            row = dict(zip(headers, values))
+            row["raw_log"] = raw
+            row["_parse_error"] = None if len(values) == len(headers) else "CSV record does not match the header"
+            yield row
+    except csv.Error as exc:
+        raise IngestionError(f"Malformed CSV near line {reader.line_num}") from exc
+
+
+def reject_nonfinite(value: str):
+    raise ValueError(f"Invalid JSON number: {value}")
+
+
+def parse_lines(lines: list[str], file_format: str):
+    for line in lines:
+        raw = line.rstrip("\r\n")
+        if not raw.strip():
+            continue
+        if file_format == "text":
+            yield parse_text_line(raw)
+            continue
+        try:
+            row = json.loads(raw, parse_constant=reject_nonfinite)
+            if not isinstance(row, dict):
+                raise ValueError("Expected an object")
+            # JSON exponent overflow can produce non-finite floats even without NaN tokens.
+            json.dumps(row, allow_nan=False)
+            yield {**row, "raw_log": raw, "_parse_error": None}
+        except (ValueError, RecursionError):
+            yield {"raw_log": raw, "_parse_error": "Expected a valid JSON object"}
 
 
 def parse_text_line(line: str) -> dict[str, Any]:
-    result: dict[str, Any] = {"raw_log": line}
-    matches = list(KV_PATTERN.finditer(line))
-    if not matches:
-        result["_parse_error"] = "Unable to parse key=value text line"
-        result["message"] = line
-        return result
-
-    for match in matches:
-        key, value = match.groups()
-        result[key] = value.strip("\"'")
-
-    consumed = " ".join(match.group(0) for match in matches)
-    if consumed != line:
-        remainder = line.replace(consumed, "").strip()
-        if remainder:
-            result["message"] = f"{result.get('message', '')} {remainder}".strip()
+    result: dict[str, Any] = {}
+    position = 0
+    malformed = False
+    for match in KV_PATTERN.finditer(line):
+        key, *values = match.groups()
+        malformed |= bool(line[position:match.start()].strip()) or key in result
+        result[key] = next(value for value in values if value is not None)
+        position = match.end()
+    result["_parse_error"] = (
+        "Unable to parse complete key=value record"
+        if not result or malformed or line[position:].strip()
+        else None
+    )
+    result["raw_log"] = line
     return result
 
 
 def choose_parser(row: dict[str, Any], parser_name: str) -> str:
     if parser_name != "auto":
         return parser_name
-
-    event_type = str(row.get("event_type", "")).lower()
-    message = str(row.get("message", "")).lower()
-    source = str(row.get("source", "")).lower()
-
-    if any(token in (event_type + " " + message + " " + source) for token in ["login", "auth", "ssh", "failed password"]):
+    source = first_present(row, ["source", "service", "app", "program"]) or ""
+    event = first_present(row, ["event_type", "action", "event", "type"]) or ""
+    message = first_present(row, ["message", "msg", "details", "description"]) or ""
+    if source.lower() in {"auth", "ssh", "sshd"} or event.lower().startswith("login") or re.search(
+        r"\b(?:failed|accepted|invalid) password\b", message, re.I
+    ):
         return "auth"
-    if any(token in (event_type + " " + message + " " + source) for token in ["http", "web", "nginx", "apache", "request"]):
+    if source.lower() in {"http", "web", "nginx", "apache"}:
         return "web"
     return "app"
 
 
 def normalize_rows(rows: Iterable[dict[str, Any]], parser_name: str) -> list[dict[str, Any]]:
-    normalized: list[dict[str, Any]] = []
+    normalized = []
     previous_ts = None
-
     for row in rows:
-        selected_parser = choose_parser(row, parser_name)
-        normalized_row = normalize_row(row, selected_parser)
-        timestamp_issue = None
-        if normalized_row["timestamp"] is None:
-            timestamp_issue = "missing"
-        elif previous_ts and normalized_row["timestamp"] < previous_ts:
-            timestamp_issue = "out_of_order"
-        if normalized_row["timestamp"] is not None:
-            previous_ts = normalized_row["timestamp"]
-        normalized_row["timestamp_issue"] = timestamp_issue
-        normalized.append(normalized_row)
-
+        event = normalize_row(row, choose_parser(row, parser_name))
+        timestamp = event["timestamp"]
+        if timestamp is not None:
+            if previous_ts and timestamp < previous_ts:
+                event["timestamp_issue"] = "out_of_order"
+            previous_ts = timestamp
+        normalized.append(event)
     return normalized
 
 
 def normalize_row(row: dict[str, Any], parser_name: str) -> dict[str, Any]:
-    raw_log = str(row.get("raw_log") or json.dumps(row, ensure_ascii=True))
+    raw_log = row["raw_log"]
     ts = first_present(row, ["timestamp", "time", "@timestamp", "date"])
     timestamp = parse_timestamp(ts)
-    source = first_present(row, ["source", "service", "app", "program"], "unknown")
-    hostname = first_present(row, ["hostname", "host", "device"], None)
-    user = first_present(row, ["user", "username", "account"], None)
-    ip_address = first_present(row, ["ip_address", "ip", "src_ip", "client_ip", "remote_addr"], None)
-    event_type = first_present(row, ["event_type", "action", "event", "type"], "generic")
-    severity = first_present(row, ["severity", "level", "priority"], "low")
-    message = first_present(row, ["message", "msg", "details", "description"], raw_log)
+    source = first_present(row, ["source", "service", "app", "program"])
+    hostname = first_present(row, ["hostname", "host", "device"])
+    user = first_present(row, ["user", "username", "account"])
+    ip_address = first_present(row, ["ip_address", "ip", "src_ip", "client_ip", "remote_addr"])
+    event_type = first_present(row, ["event_type", "action", "event", "type"])
+    severity = first_present(row, ["severity", "level", "priority"])
+    message = first_present(row, ["message", "msg", "details", "description"])
+    missing = sum(value is None for value in (ts, source, hostname, user, ip_address, event_type, severity, message))
     ingest_error = row.get("_parse_error")
 
-    if parser_name == "auth":
-        event_type, severity = normalize_auth_fields(event_type, severity, message)
-    elif parser_name == "web":
-        event_type, severity = normalize_web_fields(event_type, severity, message)
-    else:
-        event_type, severity = normalize_app_fields(event_type, severity, message)
-
-    parsed_fields = {key: value for key, value in row.items() if key not in {"raw_log", "_parse_error"}}
-    missing_fields = sum(1 for value in [ts, source, hostname, user, ip_address, event_type, severity, message] if value in [None, ""])
-
+    kind = "_".join(event_type.lower().split()) if event_type else "generic"
+    inferred_severity = "low"
+    if kind == "generic" and not ingest_error:
+        kind, inferred_severity = infer_event(parser_name, message or "")
+    level = (severity or "").lower()
     return {
         "timestamp": timestamp,
-        "source": str(source),
+        "timestamp_issue": None if timestamp else ("invalid" if ts else "missing"),
+        "source": source or "unknown",
         "hostname": hostname,
         "user": user,
         "ip_address": ip_address,
-        "event_type": str(event_type).lower().replace(" ", "_"),
-        "severity": str(severity).lower(),
-        "message": str(message),
+        "event_type": kind,
+        "severity": level if level in SEVERITIES else inferred_severity,
+        "message": message or raw_log,
         "raw_log": raw_log,
-        "parsed_fields": parsed_fields,
+        "parsed_fields": {key: value for key, value in row.items() if key not in {"raw_log", "_parse_error"}},
         "parser_name": parser_name,
         "ingest_error": ingest_error,
-        "missing_fields_count": missing_fields,
+        "missing_fields_count": missing,
     }
 
 
-def normalize_auth_fields(event_type: str, severity: str, message: str) -> tuple[str, str]:
-    lowered = f"{event_type} {message}".lower()
-    if "failed" in lowered or "invalid password" in lowered:
-        return "login_failure", "high"
-    if "success" in lowered or "accepted password" in lowered:
-        return "login_success", "medium"
-    if "access denied" in lowered:
-        return "access_denied", "high"
-    return event_type or "auth_event", severity
-
-
-def normalize_web_fields(event_type: str, severity: str, message: str) -> tuple[str, str]:
-    lowered = f"{event_type} {message}".lower()
-    if "401" in lowered or "403" in lowered:
+def infer_event(parser_name: str, message: str) -> tuple[str, str]:
+    lowered = message.lower()
+    if "access denied" in lowered or (parser_name == "web" and re.search(r"\b(?:401|403)\b", lowered)):
         return "access_denied", "medium"
-    if "500" in lowered or "error" in lowered:
+    if parser_name == "auth":
+        if re.search(r"\b(?:(?:failed|invalid) password|login failed)\b", lowered):
+            return "login_failure", "high"
+        if re.search(r"\b(?:accepted password|login successful)\b", lowered):
+            return "login_success", "medium"
+    if parser_name == "web" and re.search(r"\b5\d{2}\b", lowered):
         return "server_error", "high"
-    return event_type or "web_request", severity
-
-
-def normalize_app_fields(event_type: str, severity: str, message: str) -> tuple[str, str]:
-    lowered = f"{event_type} {message}".lower()
-    if "error" in lowered:
+    if parser_name == "app" and re.search(r"\berror\b", lowered):
         return "application_error", "high"
-    if "warning" in lowered:
+    if parser_name == "app" and re.search(r"\bwarning\b", lowered):
         return "warning", "medium"
-    return event_type or "application_event", severity
+    return "generic", "low"
 
 
-def first_present(row: dict[str, Any], keys: list[str], default: Any = "") -> Any:
+def first_present(row: dict[str, Any], keys: list[str]) -> str | None:
     for key in keys:
         value = row.get(key)
-        if value not in [None, ""]:
-            return value
-    return default
-
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if type(value) in (int, float):
+            return str(value)
+    return None

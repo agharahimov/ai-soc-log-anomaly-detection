@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+
+from typing import Literal
 
 from app.db.database import get_db
 from app.models import Alert, AnalystNote, LogEvent
@@ -17,8 +19,11 @@ def list_alerts(
     user: str | None = None,
     event_type: str | None = None,
     status: str | None = None,
+    alert_type: Literal["ai", "rule"] | None = None,
 ):
-    query = db.query(Alert)
+    query = db.query(Alert).options(joinedload(Alert.event))
+    if alert_type:
+        query = query.filter(Alert.alert_type == alert_type)
     if severity:
         query = query.filter(Alert.severity == severity)
     if host:
@@ -30,7 +35,7 @@ def list_alerts(
     if event_type:
         query = query.join(LogEvent, Alert.event_id == LogEvent.id).filter(LogEvent.event_type == event_type)
 
-    alerts = query.order_by(Alert.created_at.desc()).all()
+    alerts = query.order_by(Alert.id.desc()).all()
     return [serialize_alert(alert) for alert in alerts]
 
 
@@ -41,9 +46,9 @@ def get_alert(alert_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Alert not found")
     payload = serialize_alert(alert)
     payload["analyst_notes"] = [
-        {"id": note.id, "note": note.note, "created_at": note.created_at} for note in alert.analyst_notes
+        {"id": note.id, "note": note.note, "created_at": note.created_at} for note in sorted(alert.analyst_notes, key=lambda note: note.id)
     ]
-    payload["neighboring_events"] = build_alert_timeline(db, alert_id, window_minutes=30)["events"]
+    payload["neighboring_events"] = build_alert_timeline(db, alert, window_minutes=30)["events"]
     return payload
 
 
@@ -64,8 +69,11 @@ def update_alert(alert_id: int, payload: AlertUpdateRequest, db: Session = Depen
 
 
 @router.get("/{alert_id}/timeline")
-def get_timeline(alert_id: int, window_minutes: int = Query(default=120), db: Session = Depends(get_db)):
-    return build_alert_timeline(db, alert_id, window_minutes)
+def get_timeline(alert_id: int, window_minutes: int = Query(default=120, ge=1, le=1440), db: Session = Depends(get_db)):
+    alert = db.get(Alert, alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return build_alert_timeline(db, alert, window_minutes)
 
 
 def serialize_alert(alert: Alert) -> dict:
@@ -81,7 +89,7 @@ def serialize_alert(alert: Alert) -> dict:
         "reason": alert.reason,
         "explanation": alert.explanation,
         "anomaly_score": alert.anomaly_score,
-        "confidence": alert.confidence,
+        "confidence": None,
         "rule_name": alert.rule_name,
         "related_user": alert.related_user,
         "related_host": alert.related_host,

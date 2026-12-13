@@ -1,24 +1,22 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.models import LogEvent, LogFile
-from app.schemas.common import LogEventResponse
-from app.services.ingestion import ingest_uploaded_file
+from app.schemas.common import LogEventResponse, ParserName
+from app.services.ingestion import MAX_UPLOAD_BYTES, ingest_uploaded_file
 
 router = APIRouter()
 
 
 @router.post("/upload")
-async def upload_logs(
+def upload_logs(
     file: UploadFile = File(...),
-    parser_name: str = Query(default="auto"),
+    parser_name: ParserName = Query(default="auto"),
     db: Session = Depends(get_db),
 ):
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Empty file")
-    return ingest_uploaded_file(db, file.filename, content, parser_name=parser_name)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    return ingest_uploaded_file(db, file.filename or "", content, parser_name=parser_name)
 
 
 @router.get("", response_model=list[LogEventResponse])
@@ -43,7 +41,7 @@ def list_logs(
 
 @router.get("/files")
 def list_log_files(db: Session = Depends(get_db)):
-    files = db.query(LogFile).order_by(LogFile.uploaded_at.desc()).all()
+    files = db.query(LogFile).order_by(LogFile.id.desc()).all()
     return [
         {
             "id": file.id,

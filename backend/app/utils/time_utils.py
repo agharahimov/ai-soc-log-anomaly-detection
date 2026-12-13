@@ -1,14 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timezone
+
 
 def parse_timestamp(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (ValueError, TypeError, OverflowError):
-        try:
-            from dateutil import parser
-
-            return parser.parse(value)
-        except (ImportError, ValueError, TypeError, OverflowError):
-            return None
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+        return timestamp if 2 <= timestamp.year <= 9998 else None
+    except (ValueError, OverflowError):
+        return None

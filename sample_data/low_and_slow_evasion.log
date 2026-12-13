@@ -9,5 +9,5 @@ timestamp=2026-03-10T13:40:00 source=auth hostname=srv-auth-02 user=svc-lab ip_a
 timestamp=2026-03-10T14:00:00 source=auth hostname=srv-auth-02 user=svc-lab ip_address=198.51.100.200 event_type=login_success severity=high message="Login accepted after long slow guessing pattern"
 timestamp=2026-03-10T14:10:00 source=app hostname=srv-auth-02 user=svc-lab ip_address=198.51.100.200 event_type=privilege_change severity=high message="sudo privilege elevation granted"
 timestamp=2026-03-10T12:20:00 source=app hostname=db-lab-01 user=student01 ip_address=198.51.100.10 event_type=query severity=medium message="Single unusual data export query executed"
-timestamp= source=app hostname=db-lab-01 user=student01 ip_address=198.51.100.10 event_type=query severity=medium message="Missing timestamp should affect integrity confidence"
+timestamp= source=app hostname=db-lab-01 user=student01 ip_address=198.51.100.10 event_type=query severity=medium message="Missing timestamp is reported in ingestion integrity"
 timestamp=2026-03-10T05:20:00 source=app hostname=db-lab-01 user=student01 ip_address=198.51.100.10 event_type=query severity=medium message="Out of order event appears after midday record to simulate timeline inconsistency"
